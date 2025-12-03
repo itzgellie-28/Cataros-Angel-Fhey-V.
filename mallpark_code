@@ -1,0 +1,3146 @@
+import tkinter as tk
+from tkinter import ttk, messagebox
+import mysql.connector
+from datetime import datetime, timedelta
+import json
+import random
+import math
+import os
+from PIL import Image, ImageTk, ImageDraw
+import io
+import qrcode
+
+class MallParkSystem:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("ParkEase - Mall Parking Management System")
+        self.root.geometry("1400x900")
+        self.root.configure(bg='#f5f6fa')
+        
+        # Database configuration
+        self.db_config = {
+            'host': 'localhost',
+            'user': 'root',
+            'password': '',  # Default XAMPP MySQL password is empty
+            'database': 'mallpark_db'
+        }
+        
+        # Initialize database
+        self.init_database()
+        
+        # Session management
+        self.session = {
+            'user_id': None,
+            'username': None,
+            'user_type': None  # 'admin' or 'staff'
+        }
+        
+        # Admin security PIN (6 digits)
+        self.admin_pin = "280919"  # Default PIN
+        
+        # Colors scheme
+        self.colors = {
+            'primary': '#2c3e50',
+            'secondary': '#3498db',
+            'success': '#27ae60',
+            'warning': '#f39c12',
+            'danger': '#e74c3c',
+            'light': '#ecf0f1',
+            'dark': '#2c3e50',
+            'background': '#f5f6fa'
+        }
+        
+        # Main container
+        self.main_container = tk.Frame(root, bg=self.colors['background'])
+        self.main_container.pack(fill=tk.BOTH, expand=True)
+        
+        # Check if admin exists, if not show admin creation screen
+        self.check_admin_exists()
+    
+    def get_db_connection(self):
+        """Get MySQL database connection"""
+        try:
+            conn = mysql.connector.connect(**self.db_config)
+            return conn
+        except mysql.connector.Error as e:
+            print(f"MySQL Connection Error: {e}")
+            return None
+    
+    def init_database(self):
+        """Initialize MySQL database and tables"""
+        try:
+            # First connect without database to create it
+            temp_config = self.db_config.copy()
+            temp_config.pop('database', None)
+            conn = mysql.connector.connect(**temp_config)
+            cursor = conn.cursor()
+            
+            # Create database if not exists
+            cursor.execute("CREATE DATABASE IF NOT EXISTS mallpark_db")
+            print("✅ Database 'mallpark_db' created or already exists")
+            
+            cursor.close()
+            conn.close()
+            
+            # Now connect to the specific database
+            conn = self.get_db_connection()
+            if not conn:
+                messagebox.showerror("Database Error", "Cannot connect to MySQL database. Please check if XAMPP MySQL is running.")
+                return
+                
+            cursor = conn.cursor()
+            
+            # Create users table with recovery info and PIN
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS users (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    username VARCHAR(50) UNIQUE NOT NULL,
+                    password VARCHAR(255) NOT NULL,
+                    user_type ENUM('admin', 'staff') NOT NULL,
+                    security_question VARCHAR(255),
+                    security_answer VARCHAR(255),
+                    admin_pin VARCHAR(10),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            
+            # Create vehicles table
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS vehicles (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    plate_number VARCHAR(20) NOT NULL,
+                    vehicle_type ENUM('Car', 'Motorcycle', 'Truck') NOT NULL,
+                    slot_number INT NOT NULL,
+                    time_in DATETIME NOT NULL,
+                    time_out DATETIME NULL,
+                    fee DECIMAL(10,2) NULL,
+                    qr_code_file TEXT NULL,
+                    staff_id INT NULL,
+                    staff_id_out INT NULL,
+                    FOREIGN KEY (staff_id) REFERENCES users(id),
+                    FOREIGN KEY (staff_id_out) REFERENCES users(id)
+                )
+            ''')
+            
+            conn.commit()
+            cursor.close()
+            conn.close()
+            
+            print("✅ Database tables created successfully")
+            
+        except mysql.connector.Error as e:
+            print(f"❌ Database initialization error: {e}")
+            messagebox.showerror("Database Error", f"Cannot initialize database: {e}")
+    
+    def execute_query(self, query, params=None, fetch=False):
+        """Execute SQL query and return results if fetch=True"""
+        try:
+            conn = self.get_db_connection()
+            if not conn:
+                return None
+                
+            cursor = conn.cursor()
+            cursor.execute(query, params or ())
+            
+            if fetch:
+                result = cursor.fetchall()
+            else:
+                conn.commit()
+                result = cursor.lastrowid
+            
+            cursor.close()
+            conn.close()
+            return result
+            
+        except mysql.connector.Error as e:
+            print(f"❌ Query Error: {e}")
+            return None
+    
+    def check_admin_exists(self):
+        """Check if any admin account exists, if not show admin creation"""
+        result = self.execute_query("SELECT COUNT(*) FROM users WHERE user_type='admin'", fetch=True)
+        
+        if result and result[0][0] == 0:
+            self.show_admin_creation_screen()
+        else:
+            # Load admin PIN from database if exists
+            pin_result = self.execute_query("SELECT admin_pin FROM users WHERE user_type='admin'", fetch=True)
+            if pin_result and pin_result[0][0]:
+                self.admin_pin = pin_result[0][0]
+            self.show_main_login()
+    
+    def show_main_login(self):
+        """Show main login selection screen"""
+        self.clear_main_container()
+        
+        # Login container with gradient background
+        login_container = tk.Frame(self.main_container, bg='#3a5fc9')
+        login_container.pack(fill=tk.BOTH, expand=True)
+        
+        # Login card
+        login_card = tk.Frame(
+            login_container,
+            bg='white',
+            relief=tk.RAISED,
+            bd=1,
+            padx=40,
+            pady=40
+        )
+        login_card.place(relx=0.5, rely=0.5, anchor='center', width=400, height=450)
+        
+        # Logo
+        logo_frame = tk.Frame(login_card, bg='white')
+        logo_frame.pack(pady=(0, 30))
+        
+        tk.Label(
+            logo_frame,
+            text="ParkEase",
+            bg='white',
+            fg='#3a5fc9',
+            font=('Segoe UI', 28, 'bold')
+        ).pack()
+        
+        tk.Label(
+            logo_frame,
+            text="Mall Parking System",
+            bg='white',
+            fg='#666',
+            font=('Segoe UI', 12)
+        ).pack(pady=(5, 0))
+        
+        # Login type selection
+        form_frame = tk.Frame(login_card, bg='white')
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        tk.Label(
+            form_frame,
+            text="Select Login Type:",
+            bg='white',
+            font=('Segoe UI', 14, 'bold'),
+            fg=self.colors['dark']
+        ).pack(pady=(0, 30))
+        
+        # Admin Login Button
+        admin_btn = tk.Button(
+            form_frame,
+            text="👑 Admin Login",
+            bg='#9b59b6',
+            fg='white',
+            font=('Segoe UI', 14, 'bold'),
+            relief=tk.FLAT,
+            command=self.show_admin_login,
+            height=3,
+            width=20
+        )
+        admin_btn.pack(pady=(0, 15))
+        
+        # Staff Login Button
+        staff_btn = tk.Button(
+            form_frame,
+            text="👤 Staff Login",
+            bg='#3498db',
+            fg='white',
+            font=('Segoe UI', 14, 'bold'),
+            relief=tk.FLAT,
+            command=self.show_staff_login,
+            height=3,
+            width=20
+        )
+        staff_btn.pack()
+    
+    def show_admin_login(self):
+        """Show admin login screen with 6-digit PIN verification"""
+        self.clear_main_container()
+        
+        # Login container with gradient background
+        login_container = tk.Frame(self.main_container, bg='#3a5fc9')
+        login_container.pack(fill=tk.BOTH, expand=True)
+        
+        # Login card
+        login_card = tk.Frame(
+            login_container,
+            bg='white',
+            relief=tk.RAISED,
+            bd=1,
+            padx=40,
+            pady=40
+        )
+        login_card.place(relx=0.5, rely=0.5, anchor='center', width=400, height=600)
+        
+        # Logo
+        logo_frame = tk.Frame(login_card, bg='white')
+        logo_frame.pack(pady=(0, 30))
+        
+        tk.Label(
+            logo_frame,
+            text="MallPark",
+            bg='white',
+            fg='#3a5fc9',
+            font=('Segoe UI', 28, 'bold')
+        ).pack()
+        
+        tk.Label(
+            logo_frame,
+            text="Admin Login",
+            bg='white',
+            fg='#666',
+            font=('Segoe UI', 12)
+        ).pack(pady=(5, 0))
+        
+        # Login form
+        form_frame = tk.Frame(login_card, bg='white')
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Username
+        tk.Label(
+            form_frame,
+            text="Username:",
+            bg='white',
+            font=('Segoe UI', 11),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        self.admin_username_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1
+        )
+        self.admin_username_entry.pack(fill=tk.X, pady=(0, 15))
+        self.admin_username_entry.insert(0, "admin")
+        
+        # Password
+        tk.Label(
+            form_frame,
+            text="Password:",
+            bg='white',
+            font=('Segoe UI', 11),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        self.admin_password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        self.admin_password_entry.pack(fill=tk.X, pady=(0, 15))
+        self.admin_password_entry.insert(0, "admin123")
+        
+        # Admin Security PIN - Create 6 input boxes
+        tk.Label(
+            form_frame,
+            text="Admin Security PIN:",
+            bg='white',
+            font=('Segoe UI', 11),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(10, 5))
+        
+        # Create frame for PIN boxes
+        pin_frame = tk.Frame(form_frame, bg='white')
+        pin_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        # Create 6 entry boxes for PIN
+        self.pin_entries = []
+        for i in range(6):
+            entry = tk.Entry(
+                pin_frame,
+                font=('Segoe UI', 16, 'bold'),
+                relief=tk.SOLID,
+                bd=2,
+                width=3,
+                justify='center',
+                show="•"
+            )
+            entry.pack(side=tk.LEFT, padx=3)
+            self.pin_entries.append(entry)
+            
+            # Bind key release to auto-focus next box
+            entry.bind('<KeyRelease>', lambda e, idx=i: self.auto_focus_pin(idx))
+            entry.bind('<BackSpace>', lambda e, idx=i: self.handle_backspace(idx))
+        
+
+        # Login button
+        login_btn = tk.Button(
+            form_frame,
+            text="Login as Admin",
+            bg='#9b59b6',
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            relief=tk.FLAT,
+            command=lambda: self.perform_login('admin'),
+            height=2
+        )
+        login_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Back button
+        back_btn = tk.Button(
+            form_frame,
+            text="← Back to Login Selection",
+            bg='#7f8c8d',
+            fg='white',
+            font=('Segoe UI', 10),
+            relief=tk.FLAT,
+            command=self.show_main_login
+        )
+        back_btn.pack(fill=tk.X, pady=(10, 5))
+        
+        # Forgot Password/PIN link
+        forgot_link = tk.Label(
+            form_frame,
+            text="Forgot Password/PIN?",
+            bg='white',
+            fg='#3a5fc9',
+            font=('Segoe UI', 10, 'underline'),
+            cursor='hand2'
+        )
+        forgot_link.pack(pady=(10, 0))
+        forgot_link.bind("<Button-1>", lambda e: self.show_admin_recovery())
+        
+        # Set focus to username field
+        self.admin_username_entry.focus_set()
+        
+        # Bind Enter key to login
+        login_card.bind('<Return>', lambda e: self.perform_login('admin'))
+    
+    def auto_focus_pin(self, current_idx):
+        """Auto-focus next PIN box when digit is entered"""
+        if current_idx < 5 and self.pin_entries[current_idx].get():
+            self.pin_entries[current_idx + 1].focus_set()
+    
+    def handle_backspace(self, current_idx):
+        """Handle backspace in PIN boxes"""
+        current_entry = self.pin_entries[current_idx]
+        if not current_entry.get() and current_idx > 0:
+            # If current box is empty, move to previous box
+            self.pin_entries[current_idx - 1].focus_set()
+            self.pin_entries[current_idx - 1].delete(len(self.pin_entries[current_idx - 1].get())-1)
+    
+    def show_admin_recovery(self):
+        """Show admin password/PIN recovery screen"""
+        recovery_window = tk.Toplevel(self.root)
+        recovery_window.title("Admin Account Recovery")
+        recovery_window.geometry("500x500")
+        recovery_window.configure(bg='#f5f6fa')
+        recovery_window.transient(self.root)
+        recovery_window.grab_set()
+        
+        # Main container
+        main_frame = tk.Frame(recovery_window, bg='#f5f6fa', padx=40, pady=40)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Title
+        tk.Label(
+            main_frame,
+            text="🔑 Admin Account Recovery",
+            bg='#f5f6fa',
+            fg=self.colors['primary'],
+            font=('Segoe UI', 20, 'bold')
+        ).pack(pady=(0, 20))
+        
+        # Info text
+        info_text = """Recover your admin account credentials.
+
+You can reset your password or PIN.
+This requires access to the admin account."""
+        
+        tk.Label(
+            main_frame,
+            text=info_text,
+            bg='#f5f6fa',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 11),
+            justify=tk.LEFT,
+            wraplength=400
+        ).pack(pady=(0, 20))
+        
+        # Form container
+        form_frame = tk.Frame(main_frame, bg='white', relief=tk.RAISED, bd=1, padx=30, pady=30)
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Current Username
+        tk.Label(
+            form_frame,
+            text="Current Admin Username:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        username_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1
+        )
+        username_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Current Password
+        tk.Label(
+            form_frame,
+            text="Current Admin Password:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        password_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # New PIN - 6 boxes
+        tk.Label(
+            form_frame,
+            text="New Admin PIN (6 digits):",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(10, 5))
+        
+        # Create frame for PIN boxes
+        pin_frame = tk.Frame(form_frame, bg='white')
+        pin_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        # Create 6 entry boxes for PIN
+        new_pin_entries = []
+        for i in range(6):
+            entry = tk.Entry(
+                pin_frame,
+                font=('Segoe UI', 16, 'bold'),
+                relief=tk.SOLID,
+                bd=2,
+                width=3,
+                justify='center',
+                show="•"
+            )
+            entry.pack(side=tk.LEFT, padx=3)
+            new_pin_entries.append(entry)
+        
+        def reset_admin():
+            username = username_entry.get().strip()
+            password = password_entry.get()
+            
+            # Get new PIN from 6 boxes
+            new_pin = ""
+            for entry in new_pin_entries:
+                new_pin += entry.get()
+            
+            if not username or not password:
+                messagebox.showerror("Error", "Please enter current username and password")
+                return
+            
+            if not new_pin:
+                messagebox.showerror("Error", "Please enter new PIN")
+                return
+            
+            if len(new_pin) != 6 or not new_pin.isdigit():
+                messagebox.showerror("Error", "PIN must be 6 digits")
+                return
+            
+            try:
+                # Verify current admin credentials
+                result = self.execute_query(
+                    "SELECT * FROM users WHERE username=%s AND user_type='admin'",
+                    (username,),
+                    fetch=True
+                )
+                
+                if not result:
+                    messagebox.showerror("Error", "Admin account not found")
+                    return
+                
+                if result[0][2] != password:
+                    messagebox.showerror("Error", "Current password is incorrect")
+                    return
+                
+                # Update PIN in database
+                update_result = self.execute_query(
+                    "UPDATE users SET admin_pin=%s WHERE username=%s AND user_type='admin'",
+                    (new_pin, username)
+                )
+                
+                if update_result:
+                    self.admin_pin = new_pin
+                    messagebox.showinfo("Success", f"Admin PIN updated successfully!\n\nNew PIN: {new_pin}")
+                    recovery_window.destroy()
+                else:
+                    messagebox.showerror("Error", "Failed to update PIN")
+                
+            except mysql.connector.Error as e:
+                messagebox.showerror("Database Error", f"Failed to update PIN: {str(e)}")
+        
+        # Reset button
+        reset_btn = tk.Button(
+            form_frame,
+            text="Reset Admin PIN",
+            bg=self.colors['warning'],
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            command=reset_admin,
+            height=2
+        )
+        reset_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Cancel button
+        cancel_btn = tk.Button(
+            form_frame,
+            text="Cancel",
+            bg=self.colors['light'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 11),
+            command=recovery_window.destroy
+        )
+        cancel_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Set focus to username field
+        username_entry.focus_set()
+        
+        # Bind Enter key
+        recovery_window.bind('<Return>', lambda e: reset_admin())
+    
+    def show_staff_login(self):
+        """Show staff login screen"""
+        self.clear_main_container()
+        
+        # Login container with gradient background
+        login_container = tk.Frame(self.main_container, bg='#3a5fc9')
+        login_container.pack(fill=tk.BOTH, expand=True)
+        
+        # Login card
+        login_card = tk.Frame(
+            login_container,
+            bg='white',
+            relief=tk.RAISED,
+            bd=1,
+            padx=40,
+            pady=40
+        )
+        login_card.place(relx=0.5, rely=0.5, anchor='center', width=400, height=500)
+        
+        # Logo
+        logo_frame = tk.Frame(login_card, bg='white')
+        logo_frame.pack(pady=(0, 30))
+        
+        tk.Label(
+            logo_frame,
+            text="MallPark",
+            bg='white',
+            fg='#3a5fc9',
+            font=('Segoe UI', 28, 'bold')
+        ).pack()
+        
+        tk.Label(
+            logo_frame,
+            text="Staff Login",
+            bg='white',
+            fg='#666',
+            font=('Segoe UI', 12)
+        ).pack(pady=(5, 0))
+        
+        # Login form
+        form_frame = tk.Frame(login_card, bg='white')
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Username
+        tk.Label(
+            form_frame,
+            text="Username:",
+            bg='white',
+            font=('Segoe UI', 11),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        self.staff_username_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1
+        )
+        self.staff_username_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Password
+        tk.Label(
+            form_frame,
+            text="Password:",
+            bg='white',
+            font=('Segoe UI', 11),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        self.staff_password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        self.staff_password_entry.pack(fill=tk.X, pady=(0, 20))
+        
+        # Login button
+        login_btn = tk.Button(
+            form_frame,
+            text="Login as Staff",
+            bg='#3498db',
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            relief=tk.FLAT,
+            command=lambda: self.perform_login('staff'),
+            height=2
+        )
+        login_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Back button
+        back_btn = tk.Button(
+            form_frame,
+            text="← Back to Login Selection",
+            bg='#7f8c8d',
+            fg='white',
+            font=('Segoe UI', 10),
+            relief=tk.FLAT,
+            command=self.show_main_login
+        )
+        back_btn.pack(fill=tk.X, pady=(10, 5))
+        
+        # Forgot Password link
+        forgot_link = tk.Label(
+            form_frame,
+            text="Forgot Password?",
+            bg='white',
+            fg='#3a5fc9',
+            font=('Segoe UI', 10, 'underline'),
+            cursor='hand2'
+        )
+        forgot_link.pack(pady=(10, 0))
+        forgot_link.bind("<Button-1>", lambda e: self.show_forgot_password('staff'))
+        
+        # Set focus to username field
+        self.staff_username_entry.focus_set()
+        
+        # Bind Enter key to login
+        login_card.bind('<Return>', lambda e: self.perform_login('staff'))
+    
+    def perform_login(self, user_type):
+        """Perform user login for specific user type"""
+        if user_type == 'admin':
+            username = self.admin_username_entry.get()
+            password = self.admin_password_entry.get()
+            
+            # Get PIN from 6 boxes
+            pin = ""
+            for entry in self.pin_entries:
+                pin += entry.get()
+            
+            if not username or not password:
+                messagebox.showerror("Error", "Please enter both username and password")
+                return
+            
+            if len(pin) != 6 or not pin.isdigit():
+                messagebox.showerror("Error", "Please enter 6-digit security PIN")
+                return
+            
+            # Check PIN
+            if pin != self.admin_pin:
+                messagebox.showerror("Error", "Invalid security PIN")
+                return
+            
+        else:
+            username = self.staff_username_entry.get()
+            password = self.staff_password_entry.get()
+        
+        if not username or not password:
+            messagebox.showerror("Error", "Please enter both username and password")
+            return
+        
+        # Check credentials
+        result = self.execute_query(
+            "SELECT * FROM users WHERE username=%s AND user_type=%s",
+            (username, user_type),
+            fetch=True
+        )
+        
+        if result and result[0][2] == password:  # Compare plain text password
+            user = result[0]
+            self.session = {
+                'user_id': user[0],
+                'username': user[1],
+                'user_type': user[3]
+            }
+            self.show_dashboard()
+        else:
+            messagebox.showerror("Error", "Invalid credentials")
+    
+    def show_forgot_password(self, user_type):
+        """Show forgot password screen"""
+        forgot_window = tk.Toplevel(self.root)
+        forgot_window.title(f"Forgot Password - {user_type.capitalize()}")
+        forgot_window.geometry("500x400")
+        forgot_window.configure(bg='#f5f6fa')
+        forgot_window.transient(self.root)
+        forgot_window.grab_set()
+        
+        # Main container
+        main_frame = tk.Frame(forgot_window, bg='#f5f6fa', padx=40, pady=40)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Title
+        tk.Label(
+            main_frame,
+            text="🔑 Forgot Password",
+            bg='#f5f6fa',
+            fg=self.colors['primary'],
+            font=('Segoe UI', 20, 'bold')
+        ).pack(pady=(0, 20))
+        
+        # Form container
+        form_frame = tk.Frame(main_frame, bg='white', relief=tk.RAISED, bd=1, padx=30, pady=30)
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Username
+        tk.Label(
+            form_frame,
+            text="Username:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        username_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1
+        )
+        username_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Security Question (for staff - admin can reset through admin setup)
+        if user_type == 'staff':
+            tk.Label(
+                form_frame,
+                text="Security Question: What is your favorite color?",
+                bg='white',
+                font=('Segoe UI', 12),
+                anchor='w'
+            ).pack(fill=tk.X, pady=(0, 5))
+            
+            security_entry = tk.Entry(
+                form_frame,
+                font=('Segoe UI', 12),
+                relief=tk.SOLID,
+                bd=1
+            )
+            security_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # New Password
+        tk.Label(
+            form_frame,
+            text="New Password:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        new_password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        new_password_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Confirm New Password
+        tk.Label(
+            form_frame,
+            text="Confirm New Password:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        confirm_password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        confirm_password_entry.pack(fill=tk.X, pady=(0, 20))
+        
+        def reset_password():
+            username = username_entry.get().strip()
+            new_password = new_password_entry.get()
+            confirm_password = confirm_password_entry.get()
+            
+            if not username:
+                messagebox.showerror("Error", "Please enter username")
+                return
+            
+            if not new_password:
+                messagebox.showerror("Error", "Please enter new password")
+                return
+            
+            if new_password != confirm_password:
+                messagebox.showerror("Error", "Passwords do not match")
+                return
+            
+            if len(new_password) < 4:
+                messagebox.showerror("Error", "Password must be at least 4 characters")
+                return
+            
+            try:
+                # Check if user exists
+                result = self.execute_query(
+                    "SELECT * FROM users WHERE username=%s AND user_type=%s",
+                    (username, user_type),
+                    fetch=True
+                )
+                
+                if not result:
+                    messagebox.showerror("Error", "User not found")
+                    return
+                
+                # For staff, check security answer
+                if user_type == 'staff':
+                    security_answer = security_entry.get().strip().lower()
+                    if not security_answer:
+                        messagebox.showerror("Error", "Please answer security question")
+                        return
+                    
+                    # Default security answer is "blue" if not set
+                    user_data = result[0]
+                    saved_answer = user_data[5] if user_data[5] else "blue"
+                    
+                    if security_answer.lower() != saved_answer.lower():
+                        messagebox.showerror("Error", "Incorrect security answer")
+                        return
+                
+                # Update password
+                update_result = self.execute_query(
+                    "UPDATE users SET password=%s WHERE username=%s AND user_type=%s",
+                    (new_password, username, user_type)
+                )
+                
+                if update_result:
+                    messagebox.showinfo("Success", "Password reset successfully!")
+                    forgot_window.destroy()
+                else:
+                    messagebox.showerror("Error", "Failed to reset password")
+                
+            except mysql.connector.Error as e:
+                messagebox.showerror("Database Error", f"Failed to reset password: {str(e)}")
+        
+        # Reset button
+        reset_btn = tk.Button(
+            form_frame,
+            text="Reset Password",
+            bg=self.colors['success'],
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            command=reset_password,
+            height=2
+        )
+        reset_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Cancel button
+        cancel_btn = tk.Button(
+            form_frame,
+            text="Cancel",
+            bg=self.colors['light'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 11),
+            command=forgot_window.destroy
+        )
+        cancel_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Set focus to username field
+        username_entry.focus_set()
+        
+        # Bind Enter key
+        forgot_window.bind('<Return>', lambda e: reset_password())
+    
+    def show_admin_creation_screen(self):
+        """Show admin account creation screen (when no admin exists)"""
+        self.clear_main_container()
+        
+        # Creation container with gradient background
+        creation_container = tk.Frame(self.main_container, bg='#3a5fc9')
+        creation_container.pack(fill=tk.BOTH, expand=True)
+        
+        # Make the creation card scrollable since content is too tall
+        canvas = tk.Canvas(creation_container, bg='#3a5fc9', highlightthickness=0)
+        scrollbar = ttk.Scrollbar(creation_container, orient="vertical", command=canvas.yview)
+        scrollable_frame = tk.Frame(canvas, bg='#3a5fc9')
+        
+        scrollable_frame.bind(
+            "<Configure>",
+            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
+        
+        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        
+        # Creation card
+        creation_card = tk.Frame(
+            scrollable_frame,
+            bg='white',
+            relief=tk.RAISED,
+            bd=1,
+            padx=40,
+            pady=30
+        )
+        creation_card.pack(padx=50, pady=20)
+        
+        # Logo
+        logo_frame = tk.Frame(creation_card, bg='white')
+        logo_frame.pack(pady=(0, 15))
+        
+        tk.Label(
+            logo_frame,
+            text="MallPark",
+            bg='white',
+            fg='#3a5fc9',
+            font=('Segoe UI', 24, 'bold')
+        ).pack()
+        
+        tk.Label(
+            logo_frame,
+            text="Admin Account Setup",
+            bg='white',
+            fg='#666',
+            font=('Segoe UI', 10)
+        ).pack(pady=(2, 0))
+        
+        # Info text
+        info_frame = tk.Frame(creation_card, bg='white')
+        info_frame.pack(fill=tk.X, pady=(0, 20))
+        
+        info_text = """Welcome to MallPark!
+
+No admin account found.
+Please create your first admin account.
+
+This account will have full system access."""
+        
+        tk.Label(
+            info_frame,
+            text=info_text,
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 10),
+            justify=tk.LEFT,
+            wraplength=350
+        ).pack()
+        
+        # Creation form
+        form_frame = tk.Frame(creation_card, bg='white')
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Username
+        tk.Label(
+            form_frame,
+            text="Admin Username:",
+            bg='white',
+            font=('Segoe UI', 10),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 3))
+        
+        username_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 11),
+            relief=tk.SOLID,
+            bd=1
+        )
+        username_entry.pack(fill=tk.X, pady=(0, 10))
+        username_entry.insert(0, "admin")
+        
+        # Password
+        tk.Label(
+            form_frame,
+            text="Admin Password:",
+            bg='white',
+            font=('Segoe UI', 10),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 3))
+        
+        password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 11),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        password_entry.pack(fill=tk.X, pady=(0, 15))
+        password_entry.insert(0, "admin123")
+        
+        # Confirm Password
+        tk.Label(
+            form_frame,
+            text="Confirm Password:",
+            bg='white',
+            font=('Segoe UI', 10),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 3))
+        
+        confirm_password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 11),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        confirm_password_entry.pack(fill=tk.X, pady=(0, 15))
+        confirm_password_entry.insert(0, "admin123")
+        
+        # Admin Security PIN - Create 6 input boxes
+        tk.Label(
+            form_frame,
+            text="Admin Security PIN (6 digits):",
+            bg='white',
+            font=('Segoe UI', 10),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(10, 5))
+        
+        # Create frame for PIN boxes
+        pin_frame = tk.Frame(form_frame, bg='white')
+        pin_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        # Create 6 entry boxes for PIN
+        pin_entries = []
+        for i in range(6):
+            entry = tk.Entry(
+                pin_frame,
+                font=('Segoe UI', 16, 'bold'),
+                relief=tk.SOLID,
+                bd=2,
+                width=3,
+                justify='center',
+                show="•"
+            )
+            entry.pack(side=tk.LEFT, padx=3)
+            pin_entries.append(entry)
+        
+        # Default PIN info
+        pin_info = tk.Label(
+            form_frame,
+            text="Enter 6-digit PIN",
+            bg='white',
+            fg='#666',
+            font=('Segoe UI', 9),
+            anchor='w'
+        )
+        pin_info.pack(fill=tk.X, pady=(0, 20))
+        
+        def create_admin_account():
+            username = username_entry.get().strip()
+            password = password_entry.get()
+            confirm_password = confirm_password_entry.get()
+            
+            # Get PIN from 6 boxes
+            pin = ""
+            for entry in pin_entries:
+                pin += entry.get()
+            
+            # Validation
+            if not username:
+                messagebox.showerror("Error", "Please enter username")
+                return
+            
+            if not password:
+                messagebox.showerror("Error", "Please enter password")
+                return
+            
+            if password != confirm_password:
+                messagebox.showerror("Error", "Passwords do not match")
+                return
+            
+            if len(password) < 4:
+                messagebox.showerror("Error", "Password must be at least 4 characters")
+                return
+            
+            if len(pin) != 6 or not pin.isdigit():
+                messagebox.showerror("Error", "PIN must be 6 digits")
+                return
+            
+            try:
+                # Create admin account
+                result = self.execute_query(
+                    "INSERT INTO users (username, password, user_type, admin_pin) VALUES (%s, %s, %s, %s)",
+                    (username, password, 'admin', pin)
+                )
+                
+                if result:
+                    self.admin_pin = pin
+                    messagebox.showinfo(
+                        "Success", 
+                        f"✅ Admin account created successfully!\n\n"
+                        f"Username: {username}\n"
+                        f"Password: {password}\n"
+                        f"Security PIN: {pin}\n\n"
+                        f"You can now login with these credentials."
+                    )
+                    self.show_main_login()
+                else:
+                    messagebox.showerror("Error", "Failed to create admin account")
+                    
+            except mysql.connector.Error as e:
+                if "Duplicate entry" in str(e):
+                    messagebox.showerror("Error", "Username already exists")
+                else:
+                    messagebox.showerror("Database Error", f"Failed to create admin account: {str(e)}")
+        
+        # Create button
+        create_btn = tk.Button(
+            form_frame,
+            text="👑 Create Admin Account",
+            bg=self.colors['success'],
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            command=create_admin_account,
+            height=2
+        )
+        create_btn.pack(fill=tk.X, pady=(10, 5))
+        
+        # Pack the scrollable elements
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+        
+        # Set focus to username field
+        username_entry.focus_set()
+        
+        # Bind Enter key to create admin
+        creation_card.bind('<Return>', lambda e: create_admin_account())
+    
+    def show_dashboard(self):
+        """Show main dashboard"""
+        self.clear_main_container()
+        
+        if self.session['user_type'] == 'admin':
+            self.create_admin_dashboard()
+        else:
+            self.create_staff_dashboard()
+    
+    def create_admin_dashboard(self):
+        """Create admin dashboard"""
+        self.create_navigation()
+        self.create_admin_content()
+    
+    def create_staff_dashboard(self):
+        """Create staff dashboard"""
+        self.create_staff_navigation()
+        self.create_staff_content()
+    
+    def create_navigation(self):
+        """Create navigation sidebar for admin"""
+        self.sidebar = tk.Frame(
+            self.main_container,
+            bg=self.colors['primary'],
+            width=250
+        )
+        self.sidebar.pack(side=tk.LEFT, fill=tk.Y)
+        self.sidebar.pack_propagate(False)
+        
+        # Logo
+        logo_frame = tk.Frame(self.sidebar, bg=self.colors['primary'], pady=20)
+        logo_frame.pack(fill=tk.X, padx=20)
+        
+        tk.Label(
+            logo_frame,
+            text="ParkEase",
+            bg=self.colors['primary'],
+            fg='white',
+            font=('Segoe UI', 20, 'bold')
+        ).pack()
+        
+        tk.Label(
+            logo_frame,
+            text="Mall Parking Dashboard",
+            bg=self.colors['primary'],
+            fg=self.colors['secondary'],
+            font=('Segoe UI', 10)
+        ).pack(pady=(5, 0))
+        
+        # Navigation items
+        nav_frame = tk.Frame(self.sidebar, bg=self.colors['primary'])
+        nav_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        nav_items = [
+            ("🏠 Dashboard", self.show_dashboard),
+            ("📍 Parking Slots", self.show_parking_slots),
+            ("📊 History", self.show_history),
+            ("👥 Manage Staff", self.show_manage_staff),
+            ("📈 Reports", self.show_reports),
+            ("👑 Admin Setup", self.show_admin_setup)
+        ]
+        
+        for text, command in nav_items:
+            btn = tk.Button(
+                nav_frame,
+                text=text,
+                bg=self.colors['primary'],
+                fg='white',
+                font=('Segoe UI', 11),
+                relief=tk.FLAT,
+                anchor='w',
+                command=command
+            )
+            btn.pack(fill=tk.X, pady=5)
+        
+        # User info
+        user_frame = tk.Frame(self.sidebar, bg=self.colors['primary'], pady=20)
+        user_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=20)
+        
+        tk.Label(
+            user_frame,
+            text=self.session['username'],
+            bg=self.colors['primary'],
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            anchor='w'
+        ).pack(fill=tk.X)
+        
+        tk.Label(
+            user_frame,
+            text="Administrator",
+            bg=self.colors['primary'],
+            fg=self.colors['secondary'],
+            font=('Segoe UI', 10),
+            anchor='w'
+        ).pack(fill=tk.X)
+        
+        logout_btn = tk.Button(
+            user_frame,
+            text="🚪 Logout",
+            bg=self.colors['danger'],
+            fg='white',
+            font=('Segoe UI', 11, 'bold'),
+            relief=tk.FLAT,
+            command=self.logout
+        )
+        logout_btn.pack(fill=tk.X, pady=(10, 0))
+    
+    def create_staff_navigation(self):
+        """Create navigation sidebar for staff"""
+        self.sidebar = tk.Frame(
+            self.main_container,
+            bg=self.colors['primary'],
+            width=250
+        )
+        self.sidebar.pack(side=tk.LEFT, fill=tk.Y)
+        self.sidebar.pack_propagate(False)
+        
+        # Logo
+        logo_frame = tk.Frame(self.sidebar, bg=self.colors['primary'], pady=20)
+        logo_frame.pack(fill=tk.X, padx=20)
+        
+        tk.Label(
+            logo_frame,
+            text="ParkEase",
+            bg=self.colors['primary'],
+            fg='white',
+            font=('Segoe UI', 20, 'bold')
+        ).pack()
+        
+        tk.Label(
+            logo_frame,
+            text="Mall Parking Dashboard",
+            bg=self.colors['primary'],
+            fg=self.colors['secondary'],
+            font=('Segoe UI', 10)
+        ).pack(pady=(5, 0))
+        
+        # Navigation items for staff
+        nav_frame = tk.Frame(self.sidebar, bg=self.colors['primary'])
+        nav_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        nav_items = [
+            ("🏠 Dashboard", self.show_dashboard),
+            ("📍 Parking Slots", self.show_parking_slots),
+            ("📊 History", self.show_history),
+            ("👁️ View Details", self.show_vehicle_details_staff)
+        ]
+        
+        for text, command in nav_items:
+            btn = tk.Button(
+                nav_frame,
+                text=text,
+                bg=self.colors['primary'],
+                fg='white',
+                font=('Segoe UI', 11),
+                relief=tk.FLAT,
+                anchor='w',
+                command=command
+            )
+            btn.pack(fill=tk.X, pady=5)
+        
+        # User info
+        user_frame = tk.Frame(self.sidebar, bg=self.colors['primary'], pady=20)
+        user_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=20)
+        
+        tk.Label(
+            user_frame,
+            text=self.session['username'],
+            bg=self.colors['primary'],
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            anchor='w'
+        ).pack(fill=tk.X)
+        
+        tk.Label(
+            user_frame,
+            text="Staff Member",
+            bg=self.colors['primary'],
+            fg=self.colors['secondary'],
+            font=('Segoe UI', 10),
+            anchor='w'
+        ).pack(fill=tk.X)
+        
+        logout_btn = tk.Button(
+            user_frame,
+            text="🚪 Logout",
+            bg=self.colors['danger'],
+            fg='white',
+            font=('Segoe UI', 11, 'bold'),
+            relief=tk.FLAT,
+            command=self.logout
+        )
+        logout_btn.pack(fill=tk.X, pady=(10, 0))
+    
+    def show_vehicle_details_staff(self):
+        """Show vehicle details section for staff"""
+        self.clear_content_area()
+        
+        tk.Label(
+            self.content_area,
+            text="🚗 Vehicle Details",
+            bg=self.colors['background'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 24, 'bold')
+        ).pack(anchor='w', pady=(0, 20))
+        
+        # Create container for vehicle details
+        details_container = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        details_container.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        # Header
+        header_frame = tk.Frame(details_container, bg='white', padx=20, pady=20)
+        header_frame.pack(fill=tk.X)
+        
+        tk.Label(
+            header_frame,
+            text="📋 Parked Vehicles with Details",
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 16, 'bold')
+        ).pack(side=tk.LEFT)
+        
+        refresh_btn = tk.Button(
+            header_frame,
+            text="🔄 Refresh",
+            bg=self.colors['secondary'],
+            fg='white',
+            font=('Segoe UI', 10),
+            command=self.show_vehicle_details_staff
+        )
+        refresh_btn.pack(side=tk.RIGHT)
+        
+        # Get active vehicles for current staff
+        result = self.execute_query('''
+            SELECT v.*, u.username as staff_name 
+            FROM vehicles v 
+            LEFT JOIN users u ON v.staff_id = u.id 
+            WHERE v.time_out IS NULL AND v.staff_id = %s
+            ORDER BY v.time_in DESC
+        ''', (self.session['user_id'],), fetch=True)
+        
+        vehicles = result if result else []
+        
+        if vehicles:
+            # Create scrollable frame for vehicles
+            canvas = tk.Canvas(details_container, bg='white')
+            scrollbar = ttk.Scrollbar(details_container, orient="vertical", command=canvas.yview)
+            scrollable_frame = tk.Frame(canvas, bg='white')
+            
+            scrollable_frame.bind(
+                "<Configure>",
+                lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+            )
+            
+            canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+            canvas.configure(yscrollcommand=scrollbar.set)
+            
+            # Display vehicles with details in a grid
+            for i, vehicle in enumerate(vehicles):
+                row = i // 2
+                col = i % 2
+                
+                vehicle_frame = tk.Frame(
+                    scrollable_frame,
+                    bg='#f8f9fa',
+                    relief=tk.RAISED,
+                    bd=1,
+                    padx=15,
+                    pady=15
+                )
+                vehicle_frame.grid(row=row, column=col, padx=10, pady=10, sticky='nsew')
+                
+                # Vehicle info with more details
+                time_in = vehicle[4]
+                if isinstance(time_in, datetime):
+                    time_in_str = time_in.strftime('%Y-%m-%d %H:%M:%S')
+                else:
+                    time_in_str = str(time_in)
+                
+                # Calculate duration
+                now = datetime.now()
+                if isinstance(time_in, datetime):
+                    duration = now - time_in
+                else:
+                    try:
+                        time_in_dt = datetime.strptime(time_in, '%Y-%m-%d %H:%M:%S.%f')
+                        duration = now - time_in_dt
+                    except:
+                        duration = timedelta(0)
+                
+                hours = int(duration.total_seconds() // 3600)
+                minutes = int((duration.total_seconds() % 3600) // 60)
+                
+                info_text = f"""
+Plate Number: {vehicle[1]}
+Vehicle Type: {vehicle[2]}
+Slot Number: {vehicle[3]}
+Time In: {time_in_str}
+Duration: {hours}h {minutes}m
+Parked By: {vehicle[10] or 'System'}
+Status: 🟢 ACTIVE
+                """
+                
+                tk.Label(
+                    vehicle_frame,
+                    text=info_text.strip(),
+                    bg='#f8f9fa',
+                    fg=self.colors['dark'],
+                    font=('Segoe UI', 10),
+                    justify=tk.LEFT
+                ).pack(anchor='w')
+                
+                # Generate and display QR code
+                vehicle_data = {
+                    'plate_number': vehicle[1],
+                    'vehicle_type': vehicle[2],
+                    'slot_number': vehicle[3],
+                    'time_in': time_in_str,
+                    'staff_id': vehicle[8]
+                }
+                
+                qr_bio = self.generate_qr_code(vehicle_data)
+                if qr_bio:
+                    qr_image = Image.open(qr_bio)
+                    qr_photo = ImageTk.PhotoImage(qr_image.resize((120, 120)))
+                    
+                    qr_label = tk.Label(vehicle_frame, image=qr_photo, bg='#f8f9fa')
+                    qr_label.image = qr_photo
+                    qr_label.pack(pady=10)
+                
+                # View Full Details button
+                details_btn = tk.Button(
+                    vehicle_frame,
+                    text="🔍 View Full Details",
+                    bg=self.colors['secondary'],
+                    fg='white',
+                    font=('Segoe UI', 10),
+                    command=lambda v=vehicle: self.show_full_vehicle_details(v)
+                )
+                details_btn.pack(fill=tk.X, pady=(5, 0))
+            
+            # Configure grid weights for responsive layout
+            for i in range(2):
+                scrollable_frame.columnconfigure(i, weight=1)
+            
+            canvas.pack(side="left", fill="both", expand=True, padx=20, pady=20)
+            scrollbar.pack(side="right", fill="y")
+        else:
+            # Empty state
+            empty_frame = tk.Frame(details_container, bg='white')
+            empty_frame.pack(expand=True, pady=50)
+            
+            tk.Label(
+                empty_frame,
+                text="🚗",
+                bg='white',
+                font=('Segoe UI', 48)
+            ).pack(pady=20)
+            
+            tk.Label(
+                empty_frame,
+                text="No Active Vehicles Parked By You",
+                bg='white',
+                fg=self.colors['dark'],
+                font=('Segoe UI', 16, 'bold')
+            ).pack()
+            
+            tk.Label(
+                empty_frame,
+                text="Park a vehicle to see details here",
+                bg='white',
+                fg=self.colors['dark'],
+                font=('Segoe UI', 12)
+            ).pack()
+    
+    def show_full_vehicle_details(self, vehicle):
+        """Show full vehicle details with larger QR code"""
+        details_window = tk.Toplevel(self.root)
+        details_window.title(f"Vehicle Details - {vehicle[1]}")
+        details_window.geometry("450x700")
+        details_window.configure(bg='white')
+        
+        # Vehicle information
+        info_frame = tk.Frame(details_window, bg='white', padx=20, pady=20)
+        info_frame.pack(fill=tk.X)
+        
+        tk.Label(
+            info_frame,
+            text="🚗 Complete Vehicle Details",
+            bg='white',
+            fg=self.colors['primary'],
+            font=('Segoe UI', 18, 'bold')
+        ).pack(pady=(0, 15))
+        
+        time_in = vehicle[4]
+        if isinstance(time_in, datetime):
+            time_in_str = time_in.strftime('%Y-%m-%d %H:%M:%S')
+        else:
+            time_in_str = str(time_in)
+        
+        # Calculate duration
+        now = datetime.now()
+        if isinstance(time_in, datetime):
+            duration = now - time_in
+        else:
+            try:
+                time_in_dt = datetime.strptime(time_in, '%Y-%m-%d %H:%M:%S.%f')
+                duration = now - time_in_dt
+            except:
+                duration = timedelta(0)
+        
+        hours = int(duration.total_seconds() // 3600)
+        minutes = int((duration.total_seconds() % 3600) // 60)
+        
+        details_text = f"""
+Plate Number: {vehicle[1]}
+Vehicle Type: {vehicle[2]}
+Slot Number: {vehicle[3]}
+
+📅 TIME INFORMATION:
+Time In: {time_in_str}
+Duration: {hours} hours {minutes} minutes
+
+👤 STAFF INFORMATION:
+Parked By: {vehicle[10] or 'System'}
+Staff ID: {vehicle[8]}
+
+📊 STATUS:
+Status: 🟢 ACTIVE (Currently Parked)
+
+💡 NOTES:
+- Vehicle is currently parked
+- QR code below for identification
+- Present this QR code when exiting
+        """
+        
+        tk.Label(
+            info_frame,
+            text=details_text.strip(),
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 11),
+            justify=tk.LEFT
+        ).pack(anchor='w')
+        
+        # Generate and display larger QR code
+        qr_frame = tk.Frame(details_window, bg='white', padx=20, pady=20)
+        qr_frame.pack(expand=True)
+        
+        vehicle_data = {
+            'plate_number': vehicle[1],
+            'vehicle_type': vehicle[2],
+            'slot_number': vehicle[3],
+            'time_in': time_in_str,
+            'staff_id': vehicle[8]
+        }
+        
+        qr_bio = self.generate_qr_code(vehicle_data)
+        if qr_bio:
+            qr_image = Image.open(qr_bio)
+            qr_photo = ImageTk.PhotoImage(qr_image.resize((250, 250)))
+            
+            tk.Label(
+                qr_frame,
+                text="📱 SCAN QR CODE:",
+                bg='white',
+                fg=self.colors['dark'],
+                font=('Segoe UI', 12, 'bold')
+            ).pack(pady=(0, 10))
+            
+            qr_label = tk.Label(qr_frame, image=qr_photo, bg='white')
+            qr_label.image = qr_photo
+            qr_label.pack()
+            
+            tk.Label(
+                qr_frame,
+                text=f"Plate: {vehicle[1]} | Slot: {vehicle[3]}",
+                bg='white',
+                fg=self.colors['dark'],
+                font=('Segoe UI', 10)
+            ).pack(pady=(10, 0))
+        
+        # Close button
+        close_btn = tk.Button(
+            details_window,
+            text="Close",
+            bg=self.colors['secondary'],
+            fg='white',
+            font=('Segoe UI', 12),
+            command=details_window.destroy,
+            width=20,
+            height=2
+        )
+        close_btn.pack(pady=20)
+    
+    def create_admin_content(self):
+        """Create admin dashboard content"""
+        self.content_area = tk.Frame(self.main_container, bg=self.colors['background'])
+        self.content_area.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        # Header
+        header_frame = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        header_frame.pack(fill=tk.X, pady=(0, 20))
+        
+        tk.Label(
+            header_frame,
+            text=f"Welcome back, {self.session['username']}! 👋",
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 18, 'bold'),
+            padx=20,
+            pady=20
+        ).pack(anchor='w')
+        
+        # Statistics
+        self.create_dashboard_stats()
+        
+        # Active vehicles with QR codes
+        self.create_active_vehicles_section()
+        
+        # Quick actions
+        self.create_admin_quick_actions()
+    
+    def create_staff_content(self):
+        """Create staff dashboard content"""
+        self.content_area = tk.Frame(self.main_container, bg=self.colors['background'])
+        self.content_area.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        # Header
+        header_frame = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        header_frame.pack(fill=tk.X, pady=(0, 20))
+        
+        tk.Label(
+            header_frame,
+            text=f"Welcome, {self.session['username']}! 👋",
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 18, 'bold'),
+            padx=20,
+            pady=20
+        ).pack(anchor='w')
+        
+        # Parking slots grid
+        self.create_clickable_slots()
+        
+        # Park Vehicle button on dashboard (not in sidebar)
+        park_frame = tk.Frame(self.content_area, bg=self.colors['background'])
+        park_frame.pack(fill=tk.X, pady=20)
+        
+        park_btn = tk.Button(
+            park_frame,
+            text="🅿️ Park Vehicle",
+            bg=self.colors['success'],
+            fg='white',
+            font=('Segoe UI', 14, 'bold'),
+            command=self.show_park_vehicle,
+            height=2,
+            width=20
+        )
+        park_btn.pack()
+        
+        # Statistics
+        self.create_dashboard_stats()
+    
+    def create_clickable_slots(self):
+        """Create clickable parking slots grid for staff"""
+        slots_section = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        slots_section.pack(fill=tk.BOTH, expand=True, pady=(0, 20))
+        
+        # Header
+        header_frame = tk.Frame(slots_section, bg='white', padx=20, pady=20)
+        header_frame.pack(fill=tk.X)
+        
+        tk.Label(
+            header_frame,
+            text="📍 Click Parking Slots",
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 16, 'bold')
+        ).pack(anchor='w')
+        
+        tk.Label(
+            header_frame,
+            text="Click an empty slot to park | Click occupied slot to unpark",
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 10)
+        ).pack(anchor='w')
+        
+        # Slots container
+        slots_container = tk.Frame(slots_section, bg='white', padx=20, pady=20)
+        slots_container.pack(fill=tk.BOTH, expand=True)
+        
+        # Get occupied slots
+        result = self.execute_query("SELECT slot_number, plate_number FROM vehicles WHERE time_out IS NULL", fetch=True)
+        occupied_slots = {row[0]: row[1] for row in result} if result else {}
+        
+        # Create slots grid (5x10 = 50 slots)
+        for i in range(50):
+            row = i // 10
+            col = i % 10
+            
+            slot_number = i + 1
+            is_occupied = slot_number in occupied_slots
+            
+            # Create clickable slot button
+            slot_text = f"Slot {slot_number}"
+            if is_occupied:
+                slot_text += f"\n{occupied_slots[slot_number]}"
+            
+            slot_btn = tk.Button(
+                slots_container,
+                text=slot_text,
+                bg="#13237c" if is_occupied else "#89c4d5",
+                fg='white',
+                font=('Segoe UI', 9, 'bold'),
+                command=lambda s=slot_number, o=is_occupied: self.handle_slot_click(s, o),
+                width=12,
+                height=5
+            )
+            slot_btn.grid(row=row, column=col, padx=5, pady=5)
+    
+    def handle_slot_click(self, slot_number, is_occupied):
+        """Handle slot click for staff"""
+        if is_occupied:
+            # Unpark vehicle
+            self.unpark_from_slot(slot_number)
+        else:
+            # Park vehicle in this slot
+            self.park_in_slot(slot_number)
+    
+    def park_in_slot(self, slot_number):
+        """Show park vehicle form for specific slot"""
+        # Check if slot is still available
+        result = self.execute_query(
+            "SELECT * FROM vehicles WHERE slot_number=%s AND time_out IS NULL",
+            (slot_number,),
+            fetch=True
+        )
+        if result:
+            messagebox.showerror("Error", f"Slot {slot_number} is already occupied")
+            return
+        
+        # Show park vehicle form
+        self.show_park_vehicle_with_slot(slot_number)
+    
+    def show_park_vehicle_with_slot(self, slot_number):
+        """Show park vehicle form with pre-selected slot"""
+        park_window = tk.Toplevel(self.root)
+        park_window.title(f"Park Vehicle - Slot {slot_number}")
+        park_window.geometry("400x500")
+        park_window.configure(bg='#f5f6fa')
+        park_window.transient(self.root)
+        park_window.grab_set()
+        
+        # Main container
+        main_frame = tk.Frame(park_window, bg='#f5f6fa', padx=30, pady=30)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Title
+        tk.Label(
+            main_frame,
+            text=f"🚗 Park Vehicle",
+            bg='#f5f6fa',
+            fg=self.colors['primary'],
+            font=('Segoe UI', 18, 'bold')
+        ).pack(pady=(0, 10))
+        
+        tk.Label(
+            main_frame,
+            text=f"Slot Number: {slot_number}",
+            bg='#f5f6fa',
+            fg=self.colors['success'],
+            font=('Segoe UI', 14, 'bold')
+        ).pack(pady=(0, 20))
+        
+        # Form container
+        form_frame = tk.Frame(main_frame, bg='white', relief=tk.RAISED, bd=1, padx=30, pady=30)
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Plate number
+        tk.Label(
+            form_frame,
+            text="Plate Number:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        plate_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1
+        )
+        plate_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Vehicle type
+        tk.Label(
+            form_frame,
+            text="Vehicle Type:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        vehicle_var = tk.StringVar(value="Car")
+        vehicle_combo = ttk.Combobox(
+            form_frame,
+            textvariable=vehicle_var,
+            values=["Car", "Motorcycle", "Other"],
+            state="readonly",
+            font=('Segoe UI', 12)
+        )
+        vehicle_combo.pack(fill=tk.X, pady=(0, 25))
+        
+        def park_vehicle():
+            plate = plate_entry.get().strip().upper()
+            vehicle_type = vehicle_var.get()
+            
+            if not plate:
+                messagebox.showerror("Error", "Please enter plate number")
+                return
+            
+            # Park vehicle
+            try:
+                time_in = datetime.now()
+                result = self.execute_query(
+                    "INSERT INTO vehicles (plate_number, vehicle_type, slot_number, time_in, staff_id) VALUES (%s, %s, %s, %s, %s)",
+                    (plate, vehicle_type, slot_number, time_in, self.session['user_id'])
+                )
+                
+                if result:
+                    # Generate and show QR code
+                    vehicle_data = {
+                        'plate_number': plate,
+                        'vehicle_type': vehicle_type,
+                        'slot_number': slot_number,
+                        'time_in': time_in.isoformat(),
+                        'staff_id': self.session['user_id']
+                    }
+                    
+                    qr_bio = self.generate_qr_code(vehicle_data)
+                    if qr_bio:
+                        self.show_qr_code_popup(plate, vehicle_type, slot_number, time_in, qr_bio)
+                    else:
+                        messagebox.showinfo("Success", f"Vehicle {plate} parked in slot {slot_number}")
+                    
+                    park_window.destroy()
+                    self.show_dashboard()  # Refresh dashboard
+                else:
+                    messagebox.showerror("Error", "Failed to park vehicle")
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to park vehicle: {str(e)}")
+        
+        # Park button
+        park_btn = tk.Button(
+            form_frame,
+            text="🅿️ Park Vehicle",
+            bg=self.colors['success'],
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            command=park_vehicle,
+            height=2
+        )
+        park_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Cancel button
+        cancel_btn = tk.Button(
+            form_frame,
+            text="Cancel",
+            bg=self.colors['light'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 11),
+            command=park_window.destroy
+        )
+        cancel_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Set focus to plate entry
+        plate_entry.focus_set()
+        
+        # Bind Enter key
+        park_window.bind('<Return>', lambda e: park_vehicle())
+    
+    def unpark_from_slot(self, slot_number):
+        """Unpark vehicle from specific slot with updated fee calculation"""
+        # Get vehicle in this slot
+        result = self.execute_query(
+            "SELECT id, plate_number, time_in FROM vehicles WHERE slot_number=%s AND time_out IS NULL",
+            (slot_number,),
+            fetch=True
+        )
+        
+        if not result:
+            messagebox.showerror("Error", "No vehicle found in this slot")
+            return
+        
+        vehicle = result[0]
+        
+        # Calculate fee: ₱15 per hour, maximum ₱20
+        time_in = vehicle[2]
+        if not isinstance(time_in, datetime):
+            time_in = datetime.strptime(time_in, '%Y-%m-%d %H:%M:%S.%f')
+        duration = datetime.now() - time_in
+        hours = duration.total_seconds() / 3600
+        
+        # Calculate fee: ₱15 per hour, maximum ₱20
+        fee = hours * 15
+        if fee > 20:
+            fee = 20
+        
+        # Minimum fee check (if less than 1 hour)
+        if fee < 15:
+            fee = 15
+        
+        # Confirm unpark
+        if messagebox.askyesno("Confirm Unpark", 
+                             f"Unpark vehicle {vehicle[1]} from slot {slot_number}?\n"
+                             f"Duration: {hours:.1f} hours\n"
+                             f"Fee: ₱{fee:.2f}"):
+            try:
+                update_result = self.execute_query('''
+                    UPDATE vehicles 
+                    SET time_out=%s, fee=%s, staff_id_out=%s
+                    WHERE id=%s
+                ''', (datetime.now(), fee, self.session['user_id'], vehicle[0]))
+                
+                if update_result:
+                    messagebox.showinfo("Success", 
+                                      f"Vehicle {vehicle[1]} unparked\n"
+                                      f"Fee: ₱{fee:.2f}")
+                    self.show_dashboard()  # Refresh dashboard
+                else:
+                    messagebox.showerror("Error", "Failed to unpark vehicle")
+            except Exception as e:
+                messagebox.showerror("Error", f"Failed to unpark vehicle: {str(e)}")
+    
+    def create_dashboard_stats(self):
+        """Create dashboard statistics cards"""
+        stats_frame = tk.Frame(self.content_area, bg=self.colors['background'])
+        stats_frame.pack(fill=tk.X, pady=(0, 20))
+        
+        # Get statistics from database
+        total_slots = 50
+        
+        # Occupied slots
+        occupied_result = self.execute_query(
+            "SELECT COUNT(*) FROM vehicles WHERE time_out IS NULL", 
+            fetch=True
+        )
+        occupied_slots = occupied_result[0][0] if occupied_result else 0
+        available_slots = total_slots - occupied_slots
+        
+        # Staff count (only for admin)
+        staff_count = 0
+        if self.session['user_type'] == 'admin':
+            staff_result = self.execute_query(
+                "SELECT COUNT(*) FROM users WHERE user_type='staff'", 
+                fetch=True
+            )
+            staff_count = staff_result[0][0] if staff_result else 0
+        
+        # Today's revenue
+        today = datetime.now().date()
+        revenue_result = self.execute_query(
+            "SELECT SUM(fee) FROM vehicles WHERE DATE(time_out) = %s", 
+            (today,), 
+            fetch=True
+        )
+        today_revenue = revenue_result[0][0] or 0 if revenue_result else 0
+        
+        # Prepare stats data based on user type
+        if self.session['user_type'] == 'admin':
+            stats_data = [
+                (available_slots, "Available Slots", "#27ae60"),
+                (occupied_slots, "Occupied Slots", "#e74c3c"),
+                (total_slots, "Total Slots", "#3498db"),
+                (f"₱{today_revenue:.2f}", "Today's Revenue", "#9b59b6"),
+                (staff_count, "Staff Members", "#f39c12")
+            ]
+        else:
+            # For staff, show vehicles parked by them
+            my_vehicles_result = self.execute_query(
+                "SELECT COUNT(*) FROM vehicles WHERE staff_id=%s AND time_out IS NULL", 
+                (self.session['user_id'],), 
+                fetch=True
+            )
+            my_vehicles = my_vehicles_result[0][0] if my_vehicles_result else 0
+            
+            stats_data = [
+                (available_slots, "Available Slots", "#27ae60"),
+                (occupied_slots, "Occupied Slots", "#e74c3c"),
+                (total_slots, "Total Slots", "#3498db"),
+                (f"₱{today_revenue:.2f}", "Today's Revenue", "#9b59b6"),
+                (my_vehicles, "My Parked Vehicles", "#3498db")
+            ]
+        
+        for i, (count, label, color) in enumerate(stats_data):
+            card = tk.Frame(
+                stats_frame,
+                bg='white',
+                relief=tk.RAISED,
+                bd=1,
+                width=200,
+                height=120
+            )
+            card.pack(side=tk.LEFT, expand=True, fill=tk.BOTH, padx=(0, 15) if i < len(stats_data)-1 else (0, 0))
+            card.pack_propagate(False)
+            
+            tk.Label(
+                card,
+                text=str(count),
+                bg='white',
+                fg=color,
+                font=('Segoe UI', 24, 'bold')
+            ).pack(expand=True)
+            
+            tk.Label(
+                card,
+                text=label,
+                bg='white',
+                fg=self.colors['dark'],
+                font=('Segoe UI', 11)
+            ).pack(pady=(0, 15))
+    
+    def create_admin_quick_actions(self):
+        """Create quick actions section for admin"""
+        section_frame = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        section_frame.pack(fill=tk.X)
+        
+        header_frame = tk.Frame(section_frame, bg='white', padx=20, pady=20)
+        header_frame.pack(fill=tk.X)
+        
+        tk.Label(
+            header_frame,
+            text="⚡ Quick Actions",
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 16, 'bold')
+        ).pack(anchor='w')
+        
+        actions_frame = tk.Frame(section_frame, bg='white', padx=20, pady=(0, 20))
+        actions_frame.pack(fill=tk.X)
+        
+        actions = [
+            ("📍 View Slots", self.show_parking_slots, '#27ae60'),
+            ("📊 View History", self.show_history, '#6c757d'),
+            ("👥 Manage Staff", self.show_manage_staff, '#17a2b8'),
+            ("📈 View Reports", self.show_reports, '#9b59b6')
+        ]
+        
+        for text, command, color in actions:
+            btn = tk.Button(
+                actions_frame,
+                text=text,
+                bg=color,
+                fg='white',
+                font=('Segoe UI', 11, 'bold'),
+                relief=tk.FLAT,
+                command=command,
+                width=15,
+                height=2
+            )
+            btn.pack(side=tk.LEFT, padx=(0, 15))
+    
+    def show_park_vehicle(self):
+        """Show park vehicle (for staff - called from dashboard button)"""
+        if self.session['user_type'] != 'staff':
+            messagebox.showerror("Access Denied", "Staff access required")
+            return
+        
+        # This is handled by the clickable slots in staff dashboard
+        messagebox.showinfo("Info", "Please click on an available (green) slot to park a vehicle.")
+    
+    def show_parking_slots(self):
+        """Show parking slots view"""
+        self.clear_content_area()
+        
+        tk.Label(
+            self.content_area,
+            text="Parking Slots",
+            bg=self.colors['background'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 24, 'bold')
+        ).pack(anchor='w', pady=(0, 20))
+        
+        # Slots container
+        slots_container = tk.Frame(self.content_area, bg=self.colors['background'])
+        slots_container.pack(fill=tk.BOTH, expand=True)
+        
+        # Get occupied slots
+        result = self.execute_query("SELECT slot_number, plate_number FROM vehicles WHERE time_out IS NULL", fetch=True)
+        occupied_slots = {row[0]: row[1] for row in result} if result else {}
+        
+        # Create slots grid
+        for i in range(50):
+            row = i // 10
+            col = i % 10
+            
+            slot_frame = tk.Frame(
+                slots_container,
+                bg='#27ae60' if (i+1) not in occupied_slots else '#e74c3c',
+                relief=tk.RAISED,
+                bd=1,
+                width=80,
+                height=80
+            )
+            slot_frame.grid(row=row, column=col, padx=5, pady=5)
+            slot_frame.pack_propagate(False)
+            
+            tk.Label(
+                slot_frame,
+                text=f"Slot {i+1}",
+                bg=slot_frame['bg'],
+                fg='white',
+                font=('Segoe UI', 9, 'bold')
+            ).pack(pady=(5, 0))
+            
+            if (i+1) in occupied_slots:
+                tk.Label(
+                    slot_frame,
+                    text=occupied_slots[i+1],
+                    bg=slot_frame['bg'],
+                    fg='white',
+                    font=('Segoe UI', 8)
+                ).pack()
+    
+    def show_history(self):
+        """Show parking history"""
+        self.clear_content_area()
+        
+        tk.Label(
+            self.content_area,
+            text="Parking History",
+            bg=self.colors['background'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 24, 'bold')
+        ).pack(anchor='w', pady=(0, 20))
+        
+        # History table
+        tree_frame = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        tree_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Add scrollbar
+        scrollbar = ttk.Scrollbar(tree_frame)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        tree = ttk.Treeview(
+            tree_frame,
+            columns=('Plate', 'Type', 'Slot', 'Time In', 'Time Out', 'Fee', 'Duration'),
+            show='headings',
+            height=15,
+            yscrollcommand=scrollbar.set
+        )
+        
+        scrollbar.config(command=tree.yview)
+        
+        for col in ('Plate', 'Type', 'Slot', 'Time In', 'Time Out', 'Fee', 'Duration'):
+            tree.heading(col, text=col)
+            tree.column(col, width=100)
+        
+        # Get history
+        if self.session['user_type'] == 'admin':
+            result = self.execute_query('''
+                SELECT plate_number, vehicle_type, slot_number, time_in, time_out, fee 
+                FROM vehicles WHERE time_out IS NOT NULL 
+                ORDER BY time_out DESC
+            ''', fetch=True)
+        else:
+            # Staff can only see their own and last 7 days
+            week_ago = datetime.now() - timedelta(days=7)
+            result = self.execute_query('''
+                SELECT plate_number, vehicle_type, slot_number, time_in, time_out, fee 
+                FROM vehicles 
+                WHERE time_out IS NOT NULL AND staff_id=%s AND time_out >= %s
+                ORDER BY time_out DESC
+            ''', (self.session['user_id'], week_ago), fetch=True)
+        
+        vehicles = result if result else []
+        
+        for vehicle in vehicles:
+            time_in = vehicle[3]
+            time_out = vehicle[4]
+            
+            if not isinstance(time_in, datetime):
+                time_in = datetime.strptime(time_in, '%Y-%m-%d %H:%M:%S.%f')
+            if not isinstance(time_out, datetime):
+                time_out = datetime.strptime(time_out, '%Y-%m-%d %H:%M:%S.%f')
+                
+            duration = time_out - time_in
+            hours = int(duration.total_seconds() // 3600)
+            minutes = int((duration.total_seconds() % 3600) // 60)
+            duration_str = f"{hours}h {minutes}m"
+            
+            tree.insert('', 'end', values=(
+                vehicle[0], vehicle[1], vehicle[2],
+                time_in.strftime('%m/%d %H:%M'),
+                time_out.strftime('%m/%d %H:%M'),
+                f"₱{vehicle[5]:.2f}" if vehicle[5] else "₱0.00",
+                duration_str
+            ))
+        
+        tree.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
+    
+    def show_manage_staff(self):
+        """Show staff management (admin only)"""
+        if self.session['user_type'] != 'admin':
+            messagebox.showerror("Access Denied", "Admin access required")
+            return
+        
+        self.clear_content_area()
+        
+        # Header
+        header_frame = tk.Frame(self.content_area, bg=self.colors['background'])
+        header_frame.pack(fill=tk.X, pady=(0, 20))
+        
+        tk.Label(
+            header_frame,
+            text="Manage Staff",
+            bg=self.colors['background'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 24, 'bold')
+        ).pack(side=tk.LEFT)
+        
+        # Add staff button
+        add_btn = tk.Button(
+            header_frame,
+            text="➕ Add New Staff",
+            bg=self.colors['success'],
+            fg='white',
+            font=('Segoe UI', 11, 'bold'),
+            command=self.show_staff_signup
+        )
+        add_btn.pack(side=tk.RIGHT)
+        
+        # Staff list
+        tree_frame = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        tree_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Create treeview with scrollbar
+        tree_container = tk.Frame(tree_frame, bg='white')
+        tree_container.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        # Add scrollbar
+        scrollbar = ttk.Scrollbar(tree_container)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        tree = ttk.Treeview(
+            tree_container,
+            columns=('ID', 'Username', 'Created Date'),
+            show='headings',
+            height=10,
+            yscrollcommand=scrollbar.set
+        )
+        
+        scrollbar.config(command=tree.yview)
+        
+        # Configure columns
+        tree.heading('ID', text='ID')
+        tree.heading('Username', text='Username')
+        tree.heading('Created Date', text='Created Date')
+        
+        tree.column('ID', width=80, anchor='center')
+        tree.column('Username', width=200, anchor='w')
+        tree.column('Created Date', width=150, anchor='center')
+        
+        # Get staff data
+        result = self.execute_query("""
+            SELECT id, username, created_at 
+            FROM users 
+            WHERE user_type='staff' 
+            ORDER BY created_at DESC
+        """, fetch=True)
+        
+        staff_members = result if result else []
+        
+        if staff_members:
+            for staff in staff_members:
+                # Format date
+                created_date = staff[2]
+                if isinstance(created_date, datetime):
+                    created_date = created_date.strftime('%Y-%m-%d')
+                elif ' ' in str(created_date):
+                    created_date = str(created_date).split(' ')[0]
+                
+                tree.insert('', 'end', values=(
+                    staff[0],  # ID
+                    staff[1],  # Username
+                    created_date  # Created date
+                ))
+        else:
+            # Show empty message
+            empty_label = tk.Label(
+                tree_container,
+                text="No staff accounts found.\nClick 'Add New Staff' to create one.",
+                bg='white',
+                fg=self.colors['dark'],
+                font=('Segoe UI', 12),
+                justify=tk.CENTER
+            )
+            empty_label.pack(expand=True)
+        
+        tree.pack(fill=tk.BOTH, expand=True)
+    
+    def show_staff_signup(self):
+        """Show staff signup screen"""
+        signup_window = tk.Toplevel(self.root)
+        signup_window.title("Staff Signup")
+        signup_window.geometry("500x600")
+        signup_window.configure(bg='#f5f6fa')
+        signup_window.transient(self.root)
+        signup_window.grab_set()
+        
+        # Main container
+        main_frame = tk.Frame(signup_window, bg='#f5f6fa', padx=30, pady=30)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Title
+        tk.Label(
+            main_frame,
+            text="👤 Create Staff Account",
+            bg='#f5f6fa',
+            fg=self.colors['primary'],
+            font=('Segoe UI', 18, 'bold')
+        ).pack(pady=(0, 20))
+        
+        # Form container
+        form_frame = tk.Frame(main_frame, bg='white', relief=tk.RAISED, bd=1, padx=30, pady=30)
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Username
+        tk.Label(
+            form_frame,
+            text="Username:",
+            bg='white',
+            font=('Segoe UI', 11),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        username_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1
+        )
+        username_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Password
+        tk.Label(
+            form_frame,
+            text="Password:",
+            bg='white',
+            font=('Segoe UI', 11),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        password_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Confirm Password
+        tk.Label(
+            form_frame,
+            text="Confirm Password:",
+            bg='white',
+            font=('Segoe UI', 11),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        confirm_password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        confirm_password_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Security question (for password recovery)
+        tk.Label(
+            form_frame,
+            text="Security Question (for password recovery):",
+            bg='white',
+            font=('Segoe UI', 11, 'bold'),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(10, 5))
+        
+        tk.Label(
+            form_frame,
+            text="What is your favorite color?",
+            bg='white',
+            font=('Segoe UI', 10),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        security_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1
+        )
+        security_entry.pack(fill=tk.X, pady=(0, 20))
+        security_entry.insert(0, "blue")  # Default answer
+        
+        def create_staff():
+            username = username_entry.get().strip()
+            password = password_entry.get()
+            confirm_password = confirm_password_entry.get()
+            security_answer = security_entry.get().strip()
+            
+            # Validation
+            if not username:
+                messagebox.showerror("Error", "Please enter username")
+                return
+            
+            if not password:
+                messagebox.showerror("Error", "Please enter password")
+                return
+            
+            if password != confirm_password:
+                messagebox.showerror("Error", "Passwords do not match")
+                return
+            
+            if len(password) < 4:
+                messagebox.showerror("Error", "Password must be at least 4 characters")
+                return
+            
+            if not security_answer:
+                messagebox.showerror("Error", "Please answer security question")
+                return
+            
+            try:
+                # Check if username already exists
+                result = self.execute_query("SELECT id FROM users WHERE username=%s", (username,), fetch=True)
+                if result:
+                    messagebox.showerror("Error", "Username already exists")
+                    return
+                
+                # Create staff account with security info
+                staff_result = self.execute_query(
+                    "INSERT INTO users (username, password, user_type, security_question, security_answer) VALUES (%s, %s, %s, %s, %s)",
+                    (username, password, 'staff', 'What is your favorite color?', security_answer)
+                )
+                
+                if staff_result:
+                    messagebox.showinfo("Success", f"Staff account '{username}' created successfully!")
+                    signup_window.destroy()
+                    
+                    # Refresh the manage staff view
+                    self.show_manage_staff()
+                else:
+                    messagebox.showerror("Error", "Failed to create staff account")
+                    
+            except mysql.connector.Error as e:
+                messagebox.showerror("Database Error", f"Failed to create staff account: {str(e)}")
+        
+        # Create button
+        create_btn = tk.Button(
+            form_frame,
+            text="👤 Create Staff Account",
+            bg=self.colors['success'],
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            command=create_staff,
+            height=2
+        )
+        create_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Cancel button
+        cancel_btn = tk.Button(
+            form_frame,
+            text="Cancel",
+            bg=self.colors['light'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 11),
+            command=signup_window.destroy
+        )
+        cancel_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Set focus to username field
+        username_entry.focus_set()
+        
+        # Bind Enter key to create staff
+        signup_window.bind('<Return>', lambda e: create_staff())
+    
+    def show_admin_setup(self):
+        """Show admin setup screen for existing admins to update credentials"""
+        # Check if user is logged in as admin
+        if not self.session.get('user_id') or self.session.get('user_type') != 'admin':
+            messagebox.showerror("Access Denied", "You need to be logged in as admin to access this feature.")
+            return
+        
+        setup_window = tk.Toplevel(self.root)
+        setup_window.title("Admin Account Setup")
+        setup_window.geometry("500x700")
+        setup_window.configure(bg='#f5f6fa')
+        setup_window.transient(self.root)
+        setup_window.grab_set()
+        
+        # Main container
+        main_frame = tk.Frame(setup_window, bg='#f5f6fa', padx=40, pady=40)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Title
+        tk.Label(
+            main_frame,
+            text="👑 Update Admin Account",
+            bg='#f5f6fa',
+            fg=self.colors['primary'],
+            font=('Segoe UI', 20, 'bold')
+        ).pack(pady=(0, 30))
+        
+        # Info text
+        info_text = """Update your admin account credentials.
+
+Note: This will update the current admin account.
+Only one admin account can exist in the system."""
+        
+        tk.Label(
+            main_frame,
+            text=info_text,
+            bg='#f5f6fa',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 11),
+            justify=tk.LEFT,
+            wraplength=400
+        ).pack(pady=(0, 30))
+        
+        # Form container
+        form_frame = tk.Frame(main_frame, bg='white', relief=tk.RAISED, bd=1, padx=30, pady=30)
+        form_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Username
+        tk.Label(
+            form_frame,
+            text="New Admin Username:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        username_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1
+        )
+        username_entry.pack(fill=tk.X, pady=(0, 15))
+        username_entry.insert(0, self.session['username'])
+        
+        # Password
+        tk.Label(
+            form_frame,
+            text="New Admin Password:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        password_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Confirm Password
+        tk.Label(
+            form_frame,
+            text="Confirm New Password:",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(0, 5))
+        
+        confirm_password_entry = tk.Entry(
+            form_frame,
+            font=('Segoe UI', 12),
+            relief=tk.SOLID,
+            bd=1,
+            show="•"
+        )
+        confirm_password_entry.pack(fill=tk.X, pady=(0, 15))
+        
+        # Admin Security PIN - Create 6 input boxes
+        tk.Label(
+            form_frame,
+            text="New Admin Security PIN (6 digits):",
+            bg='white',
+            font=('Segoe UI', 12),
+            anchor='w'
+        ).pack(fill=tk.X, pady=(10, 5))
+        
+        # Create frame for PIN boxes
+        pin_frame = tk.Frame(form_frame, bg='white')
+        pin_frame.pack(fill=tk.X, pady=(0, 10))
+        
+        # Create 6 entry boxes for PIN
+        pin_entries = []
+        current_pin = self.admin_pin
+        for i in range(6):
+            entry = tk.Entry(
+                pin_frame,
+                font=('Segoe UI', 16, 'bold'),
+                relief=tk.SOLID,
+                bd=2,
+                width=3,
+                justify='center',
+                show="•"
+            )
+            entry.pack(side=tk.LEFT, padx=3)
+            if i < len(current_pin):
+                entry.insert(0, current_pin[i])
+            pin_entries.append(entry)
+        
+        def update_admin_account():
+            username = username_entry.get().strip()
+            password = password_entry.get()
+            confirm_password = confirm_password_entry.get()
+            
+            # Get PIN from 6 boxes
+            pin = ""
+            for entry in pin_entries:
+                pin += entry.get()
+            
+            # Validation
+            if not username:
+                messagebox.showerror("Error", "Please enter username")
+                return
+            
+            if not password:
+                messagebox.showerror("Error", "Please enter password")
+                return
+            
+            if password != confirm_password:
+                messagebox.showerror("Error", "Passwords do not match")
+                return
+            
+            if len(password) < 4:
+                messagebox.showerror("Error", "Password must be at least 4 characters")
+                return
+            
+            if len(pin) != 6 or not pin.isdigit():
+                messagebox.showerror("Error", "PIN must be 6 digits")
+                return
+            
+            try:
+                # Delete all admin accounts and create new one
+                self.execute_query("DELETE FROM users WHERE user_type='admin'")
+                result = self.execute_query(
+                    "INSERT INTO users (username, password, user_type, admin_pin) VALUES (%s, %s, %s, %s)",
+                    (username, password, 'admin', pin)
+                )
+                
+                if result:
+                    self.admin_pin = pin
+                    messagebox.showinfo(
+                        "Success", 
+                        f"✅ Admin account updated successfully!\n\n"
+                        f"New Username: {username}\n"
+                        f"New Password: {password}\n"
+                        f"New PIN: {pin}"
+                    )
+                    setup_window.destroy()
+                    
+                    # Update session and refresh
+                    self.session['username'] = username
+                    self.show_dashboard()
+                else:
+                    messagebox.showerror("Error", "Failed to update admin account")
+                
+            except mysql.connector.Error as e:
+                messagebox.showerror("Database Error", f"Failed to update admin account: {str(e)}")
+        
+        # Update button
+        update_btn = tk.Button(
+            form_frame,
+            text="👑 Update Admin Account",
+            bg=self.colors['warning'],
+            fg='white',
+            font=('Segoe UI', 12, 'bold'),
+            command=update_admin_account,
+            height=2
+        )
+        update_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Cancel button
+        cancel_btn = tk.Button(
+            form_frame,
+            text="Cancel",
+            bg=self.colors['light'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 11),
+            command=setup_window.destroy
+        )
+        cancel_btn.pack(fill=tk.X, pady=(10, 0))
+        
+        # Set focus to username field
+        username_entry.focus_set()
+        
+        # Bind Enter key
+        setup_window.bind('<Return>', lambda e: update_admin_account())
+    
+    def show_reports(self):
+        """Show reports (admin only)"""
+        if self.session['user_type'] != 'admin':
+            messagebox.showerror("Access Denied", "Admin access required")
+            return
+        
+        self.clear_content_area()
+        
+        tk.Label(
+            self.content_area,
+            text="Reports & Analytics",
+            bg=self.colors['background'],
+            fg=self.colors['dark'],
+            font=('Segoe UI', 24, 'bold')
+        ).pack(anchor='w', pady=(0, 20))
+        
+        # Reports content
+        reports_frame = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        reports_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
+        
+        # Vehicle type statistics
+        vehicle_stats_result = self.execute_query('''
+            SELECT vehicle_type, COUNT(*) as count 
+            FROM vehicles 
+            WHERE time_out IS NOT NULL 
+            GROUP BY vehicle_type
+        ''', fetch=True)
+        
+        vehicle_stats = vehicle_stats_result if vehicle_stats_result else []
+        
+        # Total revenue
+        total_revenue_result = self.execute_query("SELECT SUM(fee) FROM vehicles WHERE fee IS NOT NULL", fetch=True)
+        total_revenue = total_revenue_result[0][0] or 0 if total_revenue_result else 0
+        
+        # Today's revenue
+        today = datetime.now().date()
+        today_revenue_result = self.execute_query("SELECT SUM(fee) FROM vehicles WHERE DATE(time_out) = %s", (today,), fetch=True)
+        today_revenue = today_revenue_result[0][0] or 0 if today_revenue_result else 0
+        
+        stats_text = f"""Parking Statistics:
+
+Total Revenue: ₱{total_revenue:.2f}
+Today's Revenue: ₱{today_revenue:.2f}
+
+Vehicle Type Statistics:
+"""
+        for vehicle_type, count in vehicle_stats:
+            stats_text += f"{vehicle_type}: {count} vehicles\n"
+        
+        # Monthly revenue (last 30 days)
+        month_ago = datetime.now() - timedelta(days=30)
+        monthly_revenue_result = self.execute_query("SELECT SUM(fee) FROM vehicles WHERE time_out >= %s", (month_ago,), fetch=True)
+        monthly_revenue = monthly_revenue_result[0][0] or 0 if monthly_revenue_result else 0
+        stats_text += f"\n30-Day Revenue: ₱{monthly_revenue:.2f}"
+        
+        tk.Label(
+            reports_frame,
+            text=stats_text,
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 12),
+            justify=tk.LEFT
+        ).pack(anchor='w', padx=20, pady=20)
+    
+    def generate_qr_code(self, vehicle_data):
+        """Generate QR code for vehicle"""
+        try:
+            qr_data = {
+                'plate_number': vehicle_data['plate_number'],
+                'vehicle_type': vehicle_data['vehicle_type'],
+                'slot_number': vehicle_data['slot_number'],
+                'time_in': vehicle_data['time_in'],
+                'staff_id': vehicle_data['staff_id']
+            }
+            
+            qr = qrcode.QRCode(
+                version=1,
+                error_correction=qrcode.constants.ERROR_CORRECT_L,
+                box_size=10,
+                border=4,
+            )
+            qr.add_data(json.dumps(qr_data))
+            qr.make(fit=True)
+            
+            qr_image = qr.make_image(fill_color="black", back_color="white")
+            
+            bio = io.BytesIO()
+            qr_image.save(bio, format="PNG")
+            bio.seek(0)
+            
+            return bio
+        except Exception as e:
+            print(f"QR code generation error: {e}")
+            return None
+    
+    def show_qr_code_popup(self, plate, vehicle_type, slot, time_in, qr_bio):
+        """Show QR code in a popup window"""
+        qr_window = tk.Toplevel(self.root)
+        qr_window.title("Parking QR Code")
+        qr_window.geometry("350x500")
+        qr_window.configure(bg='white')
+        
+        info_frame = tk.Frame(qr_window, bg='white', padx=20, pady=20)
+        info_frame.pack(fill=tk.X)
+        
+        tk.Label(
+            info_frame,
+            text="✅ Vehicle Parked Successfully!",
+            bg='white',
+            fg=self.colors['success'],
+            font=('Segoe UI', 16, 'bold')
+        ).pack(pady=(0, 10))
+        
+        info_text = f"""
+Plate: {plate}
+Type: {vehicle_type}
+Slot: {slot}
+Time: {time_in.strftime('%Y-%m-%d %H:%M')}
+        """
+        
+        tk.Label(
+            info_frame,
+            text=info_text.strip(),
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 12),
+            justify=tk.LEFT
+        ).pack(anchor='w')
+        
+        qr_frame = tk.Frame(qr_window, bg='white', padx=20, pady=20)
+        qr_frame.pack(expand=True)
+        
+        tk.Label(
+            qr_frame,
+            text="Scan QR Code:",
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 12, 'bold')
+        ).pack(pady=(0, 10))
+        
+        qr_image = Image.open(qr_bio)
+        qr_photo = ImageTk.PhotoImage(qr_image.resize((200, 200)))
+        
+        qr_label = tk.Label(qr_frame, image=qr_photo, bg='white')
+        qr_label.image = qr_photo
+        qr_label.pack()
+        
+        close_btn = tk.Button(
+            qr_window,
+            text="Close",
+            bg=self.colors['secondary'],
+            fg='white',
+            font=('Segoe UI', 12),
+            command=qr_window.destroy
+        )
+        close_btn.pack(pady=20)
+    
+    def create_active_vehicles_section(self):
+        """Create active vehicles section with QR codes"""
+        section_frame = tk.Frame(self.content_area, bg='white', relief=tk.RAISED, bd=1)
+        section_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 20))
+        
+        header_frame = tk.Frame(section_frame, bg='white', padx=20, pady=20)
+        header_frame.pack(fill=tk.X)
+        
+        tk.Label(
+            header_frame,
+            text="📋 Active Vehicles with QR Codes",
+            bg='white',
+            fg=self.colors['dark'],
+            font=('Segoe UI', 16, 'bold')
+        ).pack(side=tk.LEFT)
+        
+        refresh_btn = tk.Button(
+            header_frame,
+            text="🔄 Refresh",
+            bg=self.colors['secondary'],
+            fg='white',
+            font=('Segoe UI', 10),
+            command=self.refresh_active_vehicles
+        )
+        refresh_btn.pack(side=tk.RIGHT)
+        
+        result = self.execute_query('''
+            SELECT v.*, u.username as staff_name 
+            FROM vehicles v 
+            LEFT JOIN users u ON v.staff_id = u.id 
+            WHERE v.time_out IS NULL
+            ORDER BY v.time_in DESC
+        ''', fetch=True)
+        
+        vehicles = result if result else []
+        
+        if vehicles:
+            canvas = tk.Canvas(section_frame, bg='white')
+            scrollbar = ttk.Scrollbar(section_frame, orient="vertical", command=canvas.yview)
+            scrollable_frame = tk.Frame(canvas, bg='white')
+            
+            scrollable_frame.bind(
+                "<Configure>",
+                lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+            )
+            
+            canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+            canvas.configure(yscrollcommand=scrollbar.set)
+            
+            for i, vehicle in enumerate(vehicles):
+                row = i // 3
+                col = i % 3
+                
+                vehicle_frame = tk.Frame(
+                    scrollable_frame,
+                    bg='white',
+                    relief=tk.RAISED,
+                    bd=1,
+                    padx=10,
+                    pady=10
+                )
+                vehicle_frame.grid(row=row, column=col, padx=10, pady=10, sticky='nsew')
+                
+                info_text = f"""
+Plate: {vehicle[1]}
+Type: {vehicle[2]}
+Slot: {vehicle[3]}
+Time In: {vehicle[4].strftime('%H:%M') if isinstance(vehicle[4], datetime) else vehicle[4][11:16]}
+Staff: {vehicle[10] or 'System'}
+                """
+                
+                tk.Label(
+                    vehicle_frame,
+                    text=info_text.strip(),
+                    bg='white',
+                    fg=self.colors['dark'],
+                    font=('Segoe UI', 10),
+                    justify=tk.LEFT
+                ).pack()
+                
+                vehicle_data = {
+                    'plate_number': vehicle[1],
+                    'vehicle_type': vehicle[2],
+                    'slot_number': vehicle[3],
+                    'time_in': str(vehicle[4]),
+                    'staff_id': vehicle[8]
+                }
+                
+                qr_bio = self.generate_qr_code(vehicle_data)
+                if qr_bio:
+                    qr_image = Image.open(qr_bio)
+                    qr_photo = ImageTk.PhotoImage(qr_image.resize((100, 100)))
+                    
+                    qr_label = tk.Label(vehicle_frame, image=qr_photo, bg='white')
+                    qr_label.image = qr_photo
+                    qr_label.pack(pady=5)
+                
+                details_btn = tk.Button(
+                    vehicle_frame,
+                    text="View Details",
+                    bg=self.colors['secondary'],
+                    fg='white',
+                    font=('Segoe UI', 9),
+                    command=lambda v=vehicle: self.show_full_vehicle_details(v)
+                )
+                details_btn.pack(fill=tk.X, pady=(5, 0))
+            
+            for i in range(3):
+                scrollable_frame.columnconfigure(i, weight=1)
+            
+            canvas.pack(side="left", fill="both", expand=True, padx=20, pady=20)
+            scrollbar.pack(side="right", fill="y")
+        else:
+            empty_frame = tk.Frame(section_frame, bg='white')
+            empty_frame.pack(expand=True)
+            
+            tk.Label(
+                empty_frame,
+                text="🚗",
+                bg='white',
+                font=('Segoe UI', 48)
+            ).pack(pady=20)
+            
+            tk.Label(
+                empty_frame,
+                text="No Active Vehicles",
+                bg='white',
+                fg=self.colors['dark'],
+                font=('Segoe UI', 16, 'bold')
+            ).pack()
+    
+    def refresh_active_vehicles(self):
+        """Refresh active vehicles section"""
+        if self.session['user_type'] == 'admin':
+            self.create_active_vehicles_section()
+    
+    def clear_main_container(self):
+        """Clear main container"""
+        for widget in self.main_container.winfo_children():
+            widget.destroy()
+    
+    def clear_content_area(self):
+        """Clear content area"""
+        if hasattr(self, 'content_area'):
+            for widget in self.content_area.winfo_children():
+                widget.destroy()
+    
+    def logout(self):
+        """Logout user"""
+        if messagebox.askyesno("Logout", "Are you sure you want to logout?"):
+            self.session = {'user_id': None, 'username': None, 'user_type': None}
+            self.show_main_login()
+
+def main():
+    root = tk.Tk()
+    app = MallParkSystem(root)
+    root.mainloop()
+
+if __name__ == "__main__":
+    main()
